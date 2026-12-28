@@ -45,6 +45,7 @@ type responseTap interface {
 	SetLocalResponses(func(string, string) bool, func(string, string, *http.Response))
 }
 type server struct {
+	executor     *xdrExecutor
 	access       ipAccess
 	localRouting bool
 	edge.LocalContext
@@ -151,6 +152,14 @@ func openServer(ctx context.Context, app edge.LocalContext) (*server, func(), er
 			}
 		}()
 	}
+	if err = s.openExecutor(xdr); err == nil {
+		err = s.openIntel()
+	}
+	if err != nil {
+		s.insights.db.Close()
+		db.Close()
+		return nil, nil, err
+	}
 	routing, _ := any(app.App).(routingTap)
 	s.localRouting = routing != nil
 	if err = s.activateAccess(app.App.Current().Site); err != nil {
@@ -208,6 +217,15 @@ func openServer(ctx context.Context, app edge.LocalContext) (*server, func(), er
 		done.Add(2)
 		go func() { defer done.Done(); xdr.collect(collection) }()
 		go func() { defer done.Done(); xdr.deliver(ctx) }()
+	}
+	if s.executor != nil {
+		done.Add(2)
+		go func() { defer done.Done(); s.pollActions(ctx) }()
+		go func() { defer done.Done(); s.retryReceipts(ctx) }()
+	}
+	if s.insights.intel != nil {
+		done.Add(1)
+		go func() { defer done.Done(); s.pollIntel(ctx) }()
 	}
 	done.Add(5)
 	go func() { defer done.Done(); s.maintainLocal(ctx) }()

@@ -46,34 +46,57 @@ type xdrExport struct {
 
 var xdrHostname = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}$`)
 
-func openXDR(root string) (*xdrExport, error) {
+func xdrBase() (string, error) {
 	base := os.Getenv("FIREBREAK_OPENXDR_URL")
 	if base == "" {
-		return nil, nil
+		return "", nil
 	}
 	u, err := url.Parse(base)
 	if err != nil || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(base, "#") {
-		return nil, errors.New("invalid FIREBREAK_OPENXDR_URL")
+		return "", errors.New("invalid FIREBREAK_OPENXDR_URL")
 	}
 	local := net.ParseIP(u.Hostname()).IsLoopback() || strings.EqualFold(u.Hostname(), "localhost")
 	if u.Scheme != "https" && !(u.Scheme == "http" && local) {
-		return nil, errors.New("OpenXDR requires HTTPS except on loopback")
+		return "", errors.New("OpenXDR requires HTTPS except on loopback")
 	}
-	device := os.Getenv("FIREBREAK_OPENXDR_DEVICE")
-	if net.ParseIP(device) == nil && !xdrHostname.MatchString(device) {
-		return nil, errors.New("FIREBREAK_OPENXDR_DEVICE must be the origin hostname or IP")
-	}
-	token := os.Getenv("FIREBREAK_OPENXDR_TOKEN")
-	if file := os.Getenv("FIREBREAK_OPENXDR_TOKEN_FILE"); file != "" {
+	return strings.TrimRight(base, "/") + "/api/integration/v1", nil
+}
+
+func xdrToken(name string) (string, error) {
+	token := os.Getenv(name)
+	if file := os.Getenv(name + "_FILE"); file != "" {
 		b, err := os.ReadFile(file)
 		if err != nil {
-			return nil, errors.New("cannot read FIREBREAK_OPENXDR_TOKEN_FILE")
+			return "", errors.New("cannot read " + name + "_FILE")
 		}
 		token = string(b)
 	}
 	token = strings.TrimSpace(token)
 	if token == "" || strings.IndexFunc(token, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
-		return nil, errors.New("missing or invalid OpenXDR token")
+		return "", errors.New("missing or invalid " + name)
+	}
+	return token, nil
+}
+
+func xdrClient() *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+func openXDR(root string) (*xdrExport, error) {
+	base, err := xdrBase()
+	if err != nil || base == "" {
+		return nil, err
+	}
+	if os.Getenv("FIREBREAK_OPENXDR_TOKEN") == "" && os.Getenv("FIREBREAK_OPENXDR_TOKEN_FILE") == "" && os.Getenv("FIREBREAK_OPENXDR_DEVICE") == "" {
+		return nil, nil
+	}
+	device := os.Getenv("FIREBREAK_OPENXDR_DEVICE")
+	if net.ParseIP(device) == nil && !xdrHostname.MatchString(device) {
+		return nil, errors.New("FIREBREAK_OPENXDR_DEVICE must be the origin hostname or IP")
+	}
+	token, err := xdrToken("FIREBREAK_OPENXDR_TOKEN")
+	if err != nil {
+		return nil, err
 	}
 
 	db, err := openOutbox(filepath.Join(root, "openxdr.sqlite3"))
@@ -81,9 +104,9 @@ func openXDR(root string) (*xdrExport, error) {
 		return nil, err
 	}
 	return &xdrExport{
-		db: db, endpoint: strings.TrimRight(base, "/") + "/api/integration/v1/events",
+		db: db, endpoint: base + "/events",
 		token: token, device: device, in: make(chan xdrHit, 1024),
-		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client: xdrClient(),
 	}, nil
 }
 
@@ -227,7 +250,13 @@ func (h xdrHit) finding(device string, end, count int64) ([]byte, error) {
 		host["hostname"] = device
 	}
 	title := "FireBreak WAF: " + h.rule
-	if h.engine == "honeypot" {
+	message := fmt.Sprintf("count=%d action=%s site=%s", count, h.action, h.site)
+	if h.engine != "intel" {
+		message += " " + h.method + " " + h.path
+	}
+	if h.engine == "intel" {
+		title = "FireBreak IP intelligence: " + h.rule
+	} else if h.engine == "honeypot" {
 		title = "FireBreak honeypot: " + h.rule
 	} else if h.label != "" && h.label != h.rule {
 		title = fmt.Sprintf("FireBreak WAF: %s (%s)", h.label, h.rule)
@@ -237,7 +266,7 @@ func (h xdrHit) finding(device string, end, count int64) ([]byte, error) {
 		"class_uid": 2004, "category_uid": 2, "activity_id": 1, "type_uid": 200401,
 		"time": h.stamp, "end_time": end, "severity_id": h.severity, "is_alert": h.severity > 1,
 		"finding_info": map[string]any{"uid": h.uid, "title": title, "analytic": map[string]any{"uid": h.engine + ":" + h.rule, "type_id": 1}},
-		"device":       host, "message": fmt.Sprintf("count=%d action=%s site=%s %s %s", count, h.action, h.site, h.method, h.path),
+		"device":       host, "message": message,
 	}
 	if h.ip != "" {
 		event["evidences"] = []any{map[string]any{"src_endpoint": map[string]string{"ip": h.ip}}}
