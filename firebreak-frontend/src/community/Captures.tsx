@@ -9,6 +9,7 @@ import {
   Panel,
   Status,
 } from "@/components/density";
+import { geoName, periods, type Period } from "./insights";
 import { api, current, date, num } from "./api";
 import { Action, Empty, KV, Note, useEdge } from "./ui";
 import { BanIP } from "./Access";
@@ -33,6 +34,9 @@ import {
 } from "./SplitList";
 
 type Visit = {
+  requestHost?: string;
+  country?: string;
+  city?: string;
   important?: boolean;
   channel?: string;
   entry?: { path: string; at: number; via: string };
@@ -76,6 +80,8 @@ function useCaptures(
   important = false,
   session = "",
   mountPath = "",
+  period?: Period,
+  path?: string,
 ) {
   const { s } = useEdge(),
     { host } = current(s);
@@ -83,15 +89,37 @@ function useCaptures(
     async (cursor: string | undefined, signal: AbortSignal) => {
       const data = await api<Page>(
         "captures",
-        { site: host, search, kind, important, session, cursor, mountPath },
+        {
+          site: host,
+          search,
+          kind,
+          important,
+          session,
+          cursor,
+          mountPath,
+          period,
+          path,
+        },
         signal,
       );
       return { rows: data.rows, next: data.next, stats: data };
     },
-    [host, search, kind, important, session, mountPath],
+    [host, search, kind, important, session, mountPath, period, path],
   );
   return useSplitList(load, rowKey, "", !session);
 }
+function CaptureLocation({ row }: { row: Visit }) {
+  const place = geoName({
+    country: row.country || "UNKNOWN",
+    city: row.city || "",
+  });
+  return (
+    <span className="ce-ellipsis" title={place}>
+      {place}
+    </span>
+  );
+}
+
 function primaryReport(row: Visit) {
   return row.reports?.find(importantClue) || row.reports?.[0];
 }
@@ -154,7 +182,14 @@ function outcome(r: Visit) {
 export function Captures({
   mountPath,
   all,
+  home,
 }: {
+  home?: {
+    period: Period;
+    path: string;
+    clear: () => void;
+    refresh: () => void;
+  };
   mountPath: string;
   all: Template[];
 }) {
@@ -166,10 +201,19 @@ export function Captures({
     const t = setTimeout(() => set(search.trim()), 220);
     return () => clearTimeout(t);
   }, [search]);
-  const list = useCaptures(query, kind, important, "", mountPath),
+  const list = useCaptures(
+      query,
+      kind,
+      important,
+      "",
+      mountPath,
+      home?.period,
+      home?.path,
+    ),
     data = list.stats;
   const { s } = useEdge();
-  const filtered = !!query || !!kind || important || !!mountPath;
+  const filtered =
+    !!query || !!kind || important || !!mountPath || !!home?.path;
   if (
     !filtered &&
     !search &&
@@ -177,11 +221,34 @@ export function Captures({
     !list.scroll.error &&
     !list.busy
   )
-    return (
+    return home ? (
+      <Panel
+        title={msg("捕获记录")}
+        icon={<RadioTower />}
+        actions={
+          <a href="#trap/deploy" className="ce-link">
+            {msg("部署管理")}
+          </a>
+        }
+      >
+        <div className="ce-muted">
+          {msg("访问隔离入口后，这里会显示请求路径、来源和会话详情。")}
+        </div>
+      </Panel>
+    ) : (
       <CaptureBento count={s.mounts?.length || 0} refresh={list.refresh} />
     );
   return (
     <>
+      {home?.path && (
+        <div className="ce-line ce-path-filter">
+          <span>{msg("请求路径")}</span>
+          <code>{home.path}</code>
+          <button className="ce-link" onClick={home.clear}>
+            {msg("清除筛选")}
+          </button>
+        </div>
+      )}
       {mountPath && (
         <div className="ce-line ce-path-filter">
           <span>{msg("挂载路径")}</span>
@@ -216,7 +283,7 @@ export function Captures({
             <Input
               type="search"
               aria-label={msg("搜索捕获")}
-              placeholder={msg("IP、路径或上报内容")}
+              placeholder={msg("IP、主机、路径或上报内容")}
               value={search}
               maxLength={100}
               onChange={(e) => change(e.target.value)}
@@ -239,7 +306,10 @@ export function Captures({
               variant="ghost"
               aria-label={msg("刷新捕获")}
               disabled={list.busy}
-              onClick={list.refresh}
+              onClick={() => {
+                list.refresh();
+                home?.refresh();
+              }}
             >
               <RefreshCw />
             </Button>
@@ -268,6 +338,7 @@ export function Captures({
                     set("");
                     filter("");
                     flag(false);
+                    home?.clear();
                     if (mountPath) location.hash = "trap/sessions";
                   }}
                 >
@@ -285,6 +356,7 @@ export function Captures({
                 <tr>
                   <th>{msg("触发时间")}</th>
                   <th>{msg("来源 IP")}</th>
+                  {home && <th>{msg("来源地")}</th>}
                   <th>{msg("命中蜜罐")}</th>
                   <th>{msg("请求路径")}</th>
                   <th>{msg("脚本上报")}</th>
@@ -305,6 +377,11 @@ export function Captures({
                         {r.ip || msg("未知")}
                       </strong>
                     </td>
+                    {home && (
+                      <td>
+                        <CaptureLocation row={r} />
+                      </td>
+                    )}
                     <td>
                       <span
                         className="ce-ellipsis"
@@ -315,10 +392,13 @@ export function Captures({
                     </td>
                     <td>
                       <code
-                        title={r.method + " " + r.path}
+                        title={r.method + " " + (r.requestHost || "") + r.path}
                         className="ce-ellipsis"
                       >
                         {r.method}{" "}
+                        {current(s).trap && r.requestHost && (
+                          <span className="ce-muted">{r.requestHost}</span>
+                        )}
                         {r.path.replace("/.well-known/firebreak-decoy/", "…/")}
                       </code>
                     </td>
@@ -348,7 +428,12 @@ export function Captures({
         />
       )}
       <div className="ce-footnote">
-        <small>{msg("近 7 天 · 最多 10,000 条 · 仅本机保存")}</small>
+        <small>
+          {msg(
+            "{0} · 最多 10,000 条 · 仅本机保存",
+            periods()[home?.period ?? "7d"],
+          )}
+        </small>
         <small>
           {msg("重点线索包括脚本上报的异常行为、认证尝试和高风险事件。")}
         </small>
@@ -503,8 +588,11 @@ function VisitDetail({
             )}
             {picked.revision && <small>Yak · v{picked.revision}</small>}
             <Status tone="info">
-              {picked.code < 400 ? msg("已隔离") : msg("已拒绝")} · HTTP{" "}
-              {picked.code}
+              {picked.code < 400 ||
+              (picked.code === 404 && picked.name === "Spring Whitelabel")
+                ? msg("已隔离")
+                : msg("已拒绝")}{" "}
+              · HTTP {picked.code}
             </Status>
           </div>
           <div className="ce-line ce-report-caption">
@@ -516,6 +604,14 @@ function VisitDetail({
           <Reports reports={picked.reports || []} />
           <KV
             items={[
+              ...(picked.requestHost
+                ? [
+                    [msg("访问主机"), <code>{picked.requestHost}</code>] as [
+                      string,
+                      React.ReactNode,
+                    ],
+                  ]
+                : []),
               [
                 msg("请求"),
                 <code>

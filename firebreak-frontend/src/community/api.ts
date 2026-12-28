@@ -1,6 +1,7 @@
 import { locale, msg } from "@/i18n";
 import type { LiveObservation } from "@/detection/secvec/SecVecTrace";
 export type User = { name: string; role: "admin" | "monitor" };
+export type WebPage = "spring" | "php" | "docs";
 export type Site = {
   site: string;
   revision: number;
@@ -8,6 +9,9 @@ export type Site = {
   origin?: string;
   enforce: boolean;
   decoyPath?: string;
+  webPage?: WebPage;
+  webBind?: "0.0.0.0" | "127.0.0.1";
+  webPort?: number;
 };
 export type Candidate = {
   domain: string;
@@ -60,6 +64,7 @@ export type Mount = {
   auto?: TrapPolicy;
 };
 export type Snapshot = {
+  pausedWaf?: Site | null;
   mounts?: Mount[] | null;
   localRouting?: boolean;
   traffic: Interval[] | null;
@@ -85,6 +90,8 @@ export type Snapshot = {
   generation: number;
   rules: number;
   listen: string;
+  defaultListen?: string;
+  localProxy?: boolean;
   secvecVersion: string;
   semanticHTTP: boolean;
   inspected: number;
@@ -175,6 +182,10 @@ export type Report = {
 };
 export const current = (s: Snapshot) => ({
   host: s.plan?.domain || s.edge.policy.site,
+  displayHost:
+    s.edge.policy.mode === "honeypot"
+      ? s.listen
+      : s.plan?.domain || s.edge.policy.site,
   active: s.plan ? s.plan.state === "active" : !!s.edge.policy.site,
   enforce: s.plan ? s.plan.protectionMode === "enforce" : s.edge.policy.enforce,
   decoy:

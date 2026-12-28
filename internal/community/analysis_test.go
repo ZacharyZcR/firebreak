@@ -154,9 +154,11 @@ func TestTrafficFromLocalGateway(t *testing.T) {
 			t.Fatal(err)
 		}
 		v := row.(*analysisResult)
-		if v.Requests > 0 {
-			if v.Requests != 1 || v.Hits != 0 || len(v.Places) != 1 || v.Places[0].Country != "US" {
-				t.Fatal("untrusted forwarding header or decoy counted as an attack")
+		// Both Host values now reach the same standalone honeypot. They
+		// count as two visits from the real peer, never two WAF attacks.
+		if v.Requests >= 2 {
+			if v.Requests != 2 || v.Hits != 0 || len(v.Places) != 1 || v.Places[0].Country != "US" || v.Places[0].Requests != 2 {
+				t.Fatalf("unexpected trap traffic: requests=%d hits=%d places=%+v", v.Requests, v.Hits, v.Places)
 			}
 			return
 		}

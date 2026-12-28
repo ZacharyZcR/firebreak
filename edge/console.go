@@ -21,6 +21,7 @@ type LocalContext struct {
 	App                             *App
 	Engine                          *engine.Engine
 	Directory, Business, Management string
+	LocalProxy                      bool
 	Token                           string
 	API                             http.Handler
 }
@@ -38,10 +39,17 @@ func (a *App) Detach(revision int64) error {
 	if a.active.Load() == nil || a.Current().Revision != revision {
 		return ErrConflict
 	}
-	if err := a.store.save(contracts.Policy{Revision: revision + 1}); err != nil {
+	empty := contracts.Policy{Revision: revision + 1}
+	finish, err := a.prepareListener(empty, false)
+	if err != nil {
+		return err
+	}
+	if err := a.store.save(empty, nil); err != nil {
+		finish(false)
 		return err
 	}
 	a.detached.Store(revision + 1)
 	a.active.Swap(nil).Close()
+	finish(true)
 	return nil
 }

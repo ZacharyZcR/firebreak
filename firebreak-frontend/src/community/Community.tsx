@@ -37,8 +37,9 @@ import {
   type Snapshot,
 } from "./api";
 import { CommunityWordmark, Context, Note } from "./ui";
-import { Login, OrderLink, orderShowcase } from "./Login";
+import { Login, OrderLink } from "./Login";
 import { Security } from "./Security";
+import { ModeSwitch } from "./Modes";
 import { SitePage } from "./Site";
 import { Detection } from "./Detection";
 import { AccessPage } from "./Access";
@@ -129,7 +130,7 @@ function Desk({ exit }: { exit: () => void }) {
       </div>
     );
   const { s, at } = data,
-    { host, active: connected } = current(s),
+    { host, active: connected, trap } = current(s),
     admin = s.user.role === "admin";
   const groups = [
     {
@@ -137,7 +138,13 @@ function Desk({ exit }: { exit: () => void }) {
       items: [
         {
           id: "site",
-          title: connected ? msg("防御态势") : msg("网站接入"),
+          title: connected
+            ? trap
+              ? msg("蜜罐态势")
+              : msg("防御态势")
+            : s.plan
+              ? msg("网站接入")
+              : msg("运行模式"),
           icon: connected ? LayoutDashboard : Waypoints,
         },
         { id: "analysis", title: msg("安全分析"), icon: ChartNoAxesCombined },
@@ -236,12 +243,18 @@ function Desk({ exit }: { exit: () => void }) {
                 <SquareStack size={16} />
                 <b>{msg("本机 Edge")}</b>
               </div>
-              <small title={host}>{host || msg("等待接入")}</small>
+              <small title={trap ? s.listen : host}>
+                {trap ? s.listen : host || s.listen}
+              </small>
               <a href="#secvec" title={msg("查看研判状态")}>
                 <span>SecVec {s.secvecVersion}</span>
-                <Status tone={s.engine?.enabled ? "success" : "neutral"}>
-                  {s.engine?.enabled ? msg("已加载") : msg("未启用")}
-                </Status>
+                {trap ? (
+                  <Status tone="neutral">{msg("离线测试")}</Status>
+                ) : (
+                  <Status tone={s.engine?.enabled ? "success" : "neutral"}>
+                    {s.engine?.enabled ? msg("已加载") : msg("未启用")}
+                  </Status>
+                )}
               </a>
             </div>
           </div>
@@ -266,13 +279,15 @@ function Desk({ exit }: { exit: () => void }) {
             >
               <Menu />
             </Button>
-            <span className="ce-crumb">
-              {orderShowcase() ? msg("演示控制台") : msg("本机控制台")}{" "}
-              <ChevronRight size={13} />
-            </span>
-            <strong title={page.title}>{page.title}</strong>
+            <ModeSwitch route={route} />
+            {page.id !== "site" && (
+              <span className="ce-crumb">
+                <ChevronRight size={13} />
+                <strong title={page.title}>{page.title}</strong>
+              </span>
+            )}
             <div className="ce-spacer" />
-            <OrderLink />
+            {!trap && <OrderLink />}
             <Button
               variant="ghost"
               size="icon-sm"
@@ -323,7 +338,7 @@ function Desk({ exit }: { exit: () => void }) {
               />
             )}
             {!admin && (
-              <div className="ce-line ce-muted">
+              <div className="ce-line ce-muted ce-viewer-note">
                 <KeyRound size={14} />
                 {msg(
                   "监控用户 · 可查看运行情况、离线测试，配置仅限管理员修改。",
@@ -331,7 +346,10 @@ function Desk({ exit }: { exit: () => void }) {
               </div>
             )}
             {page.id === "site" ? (
-              <SitePage tab={tab} />
+              <SitePage
+                key={s.plan?.id || String(s.edge.policy.revision)}
+                tab={tab}
+              />
             ) : page.id === "analysis" ? (
               <Security key={tab} route={tab} />
             ) : page.id === "secvec" ? (

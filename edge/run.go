@@ -102,7 +102,7 @@ func Run(ctx context.Context, args []string, ui http.Handler, out io.Writer) err
 	read := flags.String("read", "", text("读取本机 status 或 events", "Read local status or events"))
 	discover := flags.String("discover", "", text("离线解析指定的配置快照目录", "Read a configuration snapshot directory offline"))
 	var init contracts.Policy
-	flags.StringVar(&init.Site, "site", "", text("首次配置的唯一站点", "Single site for initial setup"))
+	flags.StringVar(&init.Site, "site", "", text("防护模式的唯一站点，纯蜜罐可省略", "Single WAF site. Optional for a standalone honeypot"))
 	flags.StringVar(&init.Mode, "mode", contracts.WAF, text("waf 或 honeypot", "waf or honeypot"))
 	flags.StringVar(&init.Origin, "origin", "", text("单站 WAF 上游", "WAF upstream for this site"))
 	flags.StringVar(&init.DecoyPath, "decoy-path", "", text("可选的独立诱导路径", "Optional dedicated honeypot path"))
@@ -160,11 +160,11 @@ func Run(ctx context.Context, args []string, ui http.Handler, out io.Writer) err
 		return err
 	}
 	defer adminLn.Close()
-	ln, err := net.Listen("tcp", *listen)
+	base, err := net.ResolveTCPAddr("tcp", *listen)
 	if err != nil {
 		return err
 	}
-	defer ln.Close()
+
 	console, extended := ui.(Console)
 	var inspector *engine.Engine
 	if extended {
@@ -178,6 +178,24 @@ func Run(ctx context.Context, args []string, ui http.Handler, out io.Writer) err
 		return err
 	}
 	defer a.Close()
+	if base.IP == nil {
+		base.IP = net.IPv6unspecified
+	}
+	_, adminPort, _ := net.SplitHostPort(adminLn.Addr().String())
+	runtime := &businessRuntime{base: base.String(), proxy: *proxy, adminPort: adminPort}
+	addr, err := runtime.address(a.Current())
+	if err != nil {
+		return err
+	}
+	ln, err := listenBusiness(addr)
+	if err != nil {
+		return err
+	}
+	defer ln.Close()
+	if base.Port == 0 {
+		base.Port = ln.Addr().(*net.TCPAddr).Port
+		runtime.base = base.String()
+	}
 	// Defaults only apply during WAF initialization. Explicitly incompatible
 	// options still go through the normal validation for standalone decoys.
 	if init.Site != "" && init.Mode == contracts.WAF {
@@ -189,7 +207,7 @@ func Run(ctx context.Context, args []string, ui http.Handler, out io.Writer) err
 			}
 		})
 	}
-	if init.Site != "" {
+	if init.Site != "" || init.Mode == contracts.Honeypot {
 		init, err = gateway.Normalize(init)
 		if err != nil {
 			return err
@@ -200,7 +218,7 @@ func Run(ctx context.Context, args []string, ui http.Handler, out io.Writer) err
 			if err = a.Apply(init); err != nil {
 				return err
 			}
-		} else if init.Site != old.Site {
+		} else if init.Site != old.Site && !(init.Mode == contracts.Honeypot && init.Site == contracts.StandaloneSite && old.Mode == contracts.Honeypot) {
 			return errors.New(text("已绑定其他站点，不能追加第二个网站", "This instance already protects another site. You cannot add a second site."))
 		} else {
 			fmt.Fprintln(out, text("使用已保存的站点配置，首次配置参数不再覆盖本机策略", "Using the saved site configuration. Initial setup flags no longer override local policy."))
@@ -221,7 +239,7 @@ func Run(ctx context.Context, args []string, ui http.Handler, out io.Writer) err
 	}
 	managementHandler := a.Admin(token, ui)
 	if extended {
-		handler, closeConsole, err := console.Mount(ctx, LocalContext{App: a, Engine: inspector, Directory: *dir, Business: ln.Addr().String(), Management: adminLn.Addr().String(), Token: token, API: a.Admin(token, nil)})
+		handler, closeConsole, err := console.Mount(ctx, LocalContext{App: a, Engine: inspector, Directory: *dir, Business: runtime.base, LocalProxy: *proxy, Management: adminLn.Addr().String(), Token: token, API: a.Admin(token, nil)})
 		if err != nil {
 			return err
 		}
@@ -235,11 +253,13 @@ func Run(ctx context.Context, args []string, ui http.Handler, out io.Writer) err
 	if *proxy {
 		handler = localProxy(handler)
 	}
-	business := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
+	business := &http.Server{Handler: handler, BaseContext: listenerContext, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	fmt.Fprintf(out, text("业务 %s · 本机管理 http://%s · 令牌文件 %s\n", "Traffic %s · Local console http://%s · Token file %s\n"), ln.Addr(), adminLn.Addr(), filepath.Join(*dir, "admin.token"))
 	done := make(chan error, 2)
+	runtime.ln, runtime.server, runtime.done = ln, business, done
+	a.business = runtime
 	go func() { done <- management.Serve(adminLn) }()
-	go func() { done <- business.Serve(ln) }()
+	go a.business.serve(ln)
 	select {
 	case <-ctx.Done():
 	case err = <-done:

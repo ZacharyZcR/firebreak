@@ -152,7 +152,9 @@ func (g *Gateway) Close() {
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if host(r.Host) != g.config.Site || r.Method == http.MethodConnect || r.URL.IsAbs() {
+	// A standalone trap has no upstream. Treat Host as an observation,
+	// never as a route or a new site. Protected sites remain single-host.
+	if (g.config.Mode != contracts.Honeypot && host(r.Host) != g.config.Site) || r.Method == http.MethodConnect || r.URL.IsAbs() {
 		http.Error(w, "Misdirected Request", http.StatusMisdirectedRequest)
 		return
 	}

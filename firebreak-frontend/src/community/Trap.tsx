@@ -1,3 +1,4 @@
+import { webName } from "./WebEntry";
 import { msg, perLocale } from "@/i18n";
 import {
   devices,
@@ -99,7 +100,11 @@ export function TrapPage({ tab }: { tab?: string }) {
     <>
       <Heading
         title={msg("诱导蜜罐")}
-        tag={host ? <span className="ce-site-name">{host}</span> : null}
+        tag={
+          host ? (
+            <span className="ce-site-name">{current(s).displayHost}</span>
+          ) : null
+        }
       >
         {active && (
           <Status tone={mounts.length ? "success" : "neutral"}>
@@ -702,9 +707,15 @@ function Mounted({
         </Action>
       </Empty>
     );
+  const mountName = (m: Mount) =>
+    trap && m.path === wildcard
+      ? webName(s.edge.policy.webPage)
+      : titleOf(all, m.kind);
   const currentMount =
     mounts.find((m) => m.path === selected) || mounts.at(-1)!;
   const template = all.find((t) => t.id === currentMount.kind);
+  const basePage =
+    trap && currentMount.path === wildcard ? s.edge.policy.webPage : undefined;
   const methods = verificationPaths(template, currentMount),
     verify = methods[target] || methods[0];
   const options = verificationTargets(
@@ -712,6 +723,7 @@ function Mounted({
     verify.path,
     s.listen,
     s.plan?.entries,
+    trap ? { localProxy: s.localProxy } : undefined,
   );
   const {
     command,
@@ -783,11 +795,8 @@ function Mounted({
                     }}
                   >
                     <td>
-                      <strong
-                        className="ce-ellipsis"
-                        title={titleOf(all, m.kind)}
-                      >
-                        {titleOf(all, m.kind)}
+                      <strong className="ce-ellipsis" title={mountName(m)}>
+                        {mountName(m)}
                       </strong>
                     </td>
                     <td>
@@ -871,7 +880,7 @@ function Mounted({
             title={
               <>
                 {msg("cURL 验证 ")}
-                <small>{titleOf(all, currentMount.kind)}</small>
+                <small>{mountName(currentMount)}</small>
               </>
             }
             icon={<Terminal />}
@@ -951,16 +960,22 @@ function Mounted({
               <div className="ce-line">
                 <Status tone="success">
                   {msg("预期 ")}
-                  {template?.preview.code || "—"}
+                  {basePage === "spring" ? 404 : template?.preview.code || "—"}
                 </Status>
                 <code className="ce-command-hint">
-                  {template?.preview.reply || msg("无响应正文")}
+                  {basePage && basePage !== "docs"
+                    ? webName(basePage)
+                    : template?.preview.reply || msg("无响应正文")}
                 </code>
               </div>
             )}
             <div className="ce-line">
               <Status tone={url ? "info" : "warning"}>
-                {url ? msg("网站访问") : msg("仅限 Edge 本机")}
+                {trap
+                  ? msg("Edge 本机")
+                  : url
+                    ? msg("网站访问")
+                    : msg("仅限 Edge 本机")}
               </Status>
               {methods.length === 1 && template?.bundle && (
                 <small>{verify.channel}</small>

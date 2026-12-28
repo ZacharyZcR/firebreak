@@ -13,11 +13,16 @@ type Policy struct {
 	Origin    string `json:"origin,omitempty"`
 	Enforce   bool   `json:"enforce"`
 	DecoyPath string `json:"decoyPath,omitempty"`
+	WebPage   string `json:"webPage,omitempty"`
+	WebBind   string `json:"webBind,omitempty"`
+	WebPort   int    `json:"webPort,omitempty"`
 }
 
 const (
 	WAF      = "waf"
 	Honeypot = "honeypot"
+	// StandaloneSite is a stable local storage key, never a DNS name or a WAF target.
+	StandaloneSite = "*"
 )
 
 type PolicySource interface{ Current() Policy }

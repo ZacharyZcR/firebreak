@@ -16,6 +16,8 @@ import (
 )
 
 type trapCapture struct {
+	Country     string       `json:"country,omitempty"`
+	City        string       `json:"city,omitempty"`
 	Important   bool         `json:"important,omitempty"`
 	Version     string       `json:"version,omitempty"`
 	Channel     string       `json:"channel,omitempty"`
@@ -24,6 +26,7 @@ type trapCapture struct {
 	Observed    []string     `json:"observed,omitempty"`
 	Media       string       `json:"media,omitempty"`
 	Size        int          `json:"size,omitempty"`
+	RequestHost string       `json:"requestHost,omitempty"`
 	MountPath   string       `json:"mountPath"`
 	Site        string       `json:"-"`
 	ID          string       `json:"id"`
@@ -48,6 +51,11 @@ type trapCapture struct {
 
 func newVisit(r *http.Request, site, ip string, m mount) trapCapture {
 	c := trapCapture{MountPath: m.Path, Site: site, IP: ip, Kind: m.Kind, Path: m.Path, Method: r.Method, Signals: []string{}}
+	// For display only. The configured site key still scopes all counters,
+	// access decisions and sessions, regardless of the incoming Host.
+	if len(r.Host) <= 261 {
+		c.RequestHost = r.Host
+	}
 	if m.Path == "/*" {
 		c.Path = logPath(r.URL.Path)
 		if secretValue.MatchString(c.Path) {
@@ -153,6 +161,7 @@ func captureVisit(w http.ResponseWriter, r *http.Request, site, ip string, m mou
 }
 
 type captureQuery struct {
+	Period, Path                                   string
 	Site, Search, Kind, Session, Cursor, MountPath string
 	Important                                      bool
 }
@@ -175,8 +184,19 @@ func (s *server) captures(ctx context.Context, q captureQuery) (capturePage, err
 	if q.Site != site || len(q.Search) > 128 || len(q.MountPath) > 128 || len(q.Session) > 64 || q.Kind != "" && !known && !(strings.HasPrefix(q.Kind, packagePrefix) && len(q.Kind) <= 68) && !customTrapID.MatchString(q.Kind) && q.Kind != "custom" {
 		return out, errors.New("请核对网站与捕获条件")
 	}
-	where := " FROM trap_captures WHERE site=? AND created>=?"
-	args := []any{site, time.Now().Add(-7 * 24 * time.Hour).Unix()}
+	from, end, _, err := captureWindow(q.Period, time.Now())
+	if err != nil {
+		return out, err
+	}
+	where := " FROM trap_captures WHERE site=? AND created>=? AND created<?"
+	args := []any{site, from, end}
+	if q.Path != "" {
+		if len(q.Path) > 2048 {
+			return out, errors.New("请核对网站与捕获条件")
+		}
+		where += " AND path=?"
+		args = append(args, q.Path)
+	}
 	if q.Session != "" {
 		where += " AND session=?"
 		args = append(args, q.Session)
@@ -199,7 +219,7 @@ func (s *server) captures(ctx context.Context, q captureQuery) (capturePage, err
 		where += " AND important=1"
 	}
 	if v := strings.TrimSpace(q.Search); v != "" {
-		where += " AND (instr(lower(ip||' '||path),lower(?))>0 OR instr(lower(json_extract(CAST(data AS TEXT),'$.reports')),lower(?))>0)"
+		where += " AND (instr(lower(ip||' '||path),lower(?))>0 OR instr(lower(json_extract(CAST(data AS TEXT),'$.requestHost','$.reports')),lower(?))>0)"
 		args = append(args, v, v)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -236,6 +256,8 @@ func (s *server) captures(ctx context.Context, q captureQuery) (capturePage, err
 		if err = json.Unmarshal(raw, &c); err != nil {
 			return out, err
 		}
+		src := s.insights.locate(c.IP)
+		c.Country, c.City = src.Country, src.City
 		out.Rows = append(out.Rows, c)
 	}
 	return out, rows.Err()

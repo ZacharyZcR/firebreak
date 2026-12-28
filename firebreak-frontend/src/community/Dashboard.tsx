@@ -1,5 +1,6 @@
 import { categoryName, chartCategory } from "@/i18n/labels";
 import { locale, msg } from "@/i18n";
+import { ModeLink } from "./Modes";
 import { ProtectionMode } from "./ProtectionMode";
 import { lazy, Suspense, useState } from "react";
 import {
@@ -37,7 +38,6 @@ function Tasks({
   manage: () => void;
 }) {
   const { s, admin, events } = useEdge();
-  const { trap } = current(s);
   const openRuntime = () => {
     const el = document.querySelector<HTMLDetailsElement>("#ce-runtime");
     if (el) {
@@ -93,7 +93,7 @@ function Tasks({
       detail: msg("当前手动"),
       to: "#patrol",
     });
-  if (!trap && !items.length && admin)
+  if (!items.length && admin)
     items.push({
       title: msg("验证检测效果"),
       detail: msg("离线测试"),
@@ -193,7 +193,7 @@ export function Dashboard({ manage }: { manage: () => void }) {
       (sum, p) => sum + (p.country.length === 2 ? p.requests : 0),
       0,
     ) || 0;
-  const { host, trap, decoy } = current(s);
+  const { host, decoy } = current(s);
   const stats = s.edge.stats,
     issue = s.plan?.error || s.plan?.protection === "no_rules";
   return (
@@ -204,8 +204,6 @@ export function Dashboard({ manage }: { manage: () => void }) {
           <>
             {issue ? (
               <Status tone="warning">{msg("配置需核对")}</Status>
-            ) : trap ? (
-              <Status tone="success">{msg("独立蜜罐")}</Status>
             ) : (
               <ProtectionMode />
             )}
@@ -220,11 +218,17 @@ export function Dashboard({ manage }: { manage: () => void }) {
         </small>
         <Range value={period} change={range} />
         {admin && (
-          <Button variant="outline" onClick={manage}>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label={msg("接入管理")}
+            title={msg("接入管理")}
+            onClick={manage}
+          >
             <ServerCog />
-            {msg("接入管理")}
           </Button>
         )}
+        <ModeLink />
         <Action to="secvec/test" primary>
           {msg("测试 WAF")}
         </Action>
@@ -297,7 +301,7 @@ export function Dashboard({ manage }: { manage: () => void }) {
           icon={<Activity />}
           actions={
             <span className="ce-label">
-              {s.plan ? "Nginx" : trap ? msg("蜜罐模式") : msg("WAF 模式")}
+              {s.plan ? "Nginx" : msg("WAF 模式")}
             </span>
           }
         >
@@ -311,25 +315,19 @@ export function Dashboard({ manage }: { manage: () => void }) {
               ],
               [
                 msg("检测策略"),
-                trap ? (
-                  msg("独立蜜罐")
-                ) : (
-                  <a className="ce-link" href="#secvec">
-                    {s.engine?.enabled ? "SecVec" : msg("引擎未启用")}
-                    {s.rules ? " · " + msg("{0} 条自定义规则", s.rules) : ""}
-                  </a>
-                ),
+                <a className="ce-link" href="#secvec">
+                  {s.engine?.enabled ? "SecVec" : msg("引擎未启用")}
+                  {s.rules ? " · " + msg("{0} 条自定义规则", s.rules) : ""}
+                </a>,
               ],
               [
                 msg("诱导蜜罐"),
                 <a className="ce-link" href="#trap">
                   {s.mounts?.length
                     ? msg("已挂载 ") + s.mounts.length + " / 3"
-                    : trap
-                      ? msg("独立运行")
-                      : decoy
-                        ? msg("路径已启用")
-                        : msg("未启用")}
+                    : decoy
+                      ? msg("路径已启用")
+                      : msg("未启用")}
                 </a>,
               ],
               [
@@ -381,11 +379,9 @@ export function Dashboard({ manage }: { manage: () => void }) {
               [msg("观察拟阻断"), num(s.wouldBlock) + msg(" 次 · 本进程")],
               [
                 msg("业务上游"),
-                trap
-                  ? msg("不转发业务")
-                  : s.plan
-                    ? msg("Nginx 托管")
-                    : s.edge.policy.origin || msg("手动接入"),
+                s.plan
+                  ? msg("Nginx 托管")
+                  : s.edge.policy.origin || msg("手动接入"),
               ],
             ]}
           />

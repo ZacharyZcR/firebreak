@@ -1,5 +1,5 @@
 import { locale, msg } from "@/i18n";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { ChevronDown, Globe2, LocateFixed, MapPin, X } from "lucide-react";
 import {
   Button,
@@ -21,6 +21,9 @@ import { GeoCredit, geoName, type Analysis } from "./insights";
 import { num } from "./api";
 import { IconDevice } from "./ui";
 
+// Keep district names in hover text and the record table, off the basemap.
+const mapCity = (city: string) => city.split(/\s+\(/, 1)[0] || city;
+
 const currentRegion = currentTrafficRegion(navigator.language);
 const width = 690,
   height = 332;
@@ -28,10 +31,17 @@ const width = 690,
 export default function LocalMap({
   data,
   host,
+  honeypot = false,
 }: {
-  data?: Analysis;
+  data?: Pick<Analysis, "places" | "geo" | "requests">;
   host: string;
+  honeypot?: boolean;
 }) {
+  const pattern = useId();
+  const countText = (n: number) =>
+    honeypot ? msg("{0} 次捕获", num(n)) : msg("{0} 次访问", num(n));
+  const hitText = (n?: number) =>
+    honeypot ? msg("{0} 条重点线索", num(n)) : msg("{0} 次命中", num(n));
   const [mode, select] = useState("world");
   const [country, setCountry] = useState("");
   const [open, pick] = useState(false);
@@ -56,7 +66,12 @@ export default function LocalMap({
       .map((p) => ({
         ...p,
         id: [p.country, p.city, p.lat, p.lon].join("/"),
-        source: { ...p, longitude: p.lon, latitude: p.lat },
+        source: {
+          country: p.country,
+          city: mapCity(p.city),
+          longitude: p.lon,
+          latitude: p.lat,
+        },
       })),
     map.project,
     width,
@@ -90,8 +105,8 @@ export default function LocalMap({
     : [];
   return (
     <Panel
-      className="ce-geomap"
-      title={msg("流量地图")}
+      className={honeypot ? "ce-geomap ce-honey-map" : "ce-geomap"}
+      title={honeypot ? msg("捕获地图") : msg("流量地图")}
       icon={<Globe2 />}
       flush
       actions={
@@ -138,22 +153,53 @@ export default function LocalMap({
           <span>
             <i />
             {label} ·{" "}
-            {data ? msg("{0} 次已定位访问", num(count)) : msg("加载中")}
+            {data
+              ? honeypot
+                ? msg("{0} 次已定位捕获", num(count))
+                : msg("{0} 次已定位访问", num(count))
+              : msg("加载中")}
           </span>
           <span>
             <i />
-            {msg(
-              "{0} 次命中",
-              num(data && mapped.reduce((n, p) => n + p.hits, 0)),
-            )}
+            {hitText(data && mapped.reduce((n, p) => n + p.hits, 0))}
           </span>
         </div>
         <svg
           className="ce-atlas"
           viewBox="0 0 808 332"
-          aria-label={msg("{0}来源与网站接入点", label)}
+          aria-label={
+            honeypot
+              ? msg("{0}来源与蜜罐接入点", label)
+              : msg("{0}来源与网站接入点", label)
+          }
           role="img"
         >
+          {honeypot && (
+            <>
+              <defs>
+                <pattern
+                  id={pattern}
+                  patternUnits="userSpaceOnUse"
+                  width="24"
+                  height="13.856"
+                >
+                  <path
+                    d="M0 0H8L12 6.928L8 13.856H0M12 6.928H20L24 0M20 6.928L24 13.856"
+                    fill="none"
+                    className="ce-map-comb"
+                  />
+                </pattern>
+              </defs>
+              <rect
+                x="0"
+                y="0"
+                width="808"
+                height="332"
+                fill={`url(#${pattern})`}
+                pointerEvents="none"
+              />
+            </>
+          )}
           <path
             d={map.grid}
             fill="none"
@@ -176,29 +222,31 @@ export default function LocalMap({
             </path>
           ))}
           <path d={map.maritime} className="ce-maritime" />
-          {pins.slice(0, 18).map((p) => {
-            const d =
-              "M" +
-              p.x +
-              "," +
-              p.y +
-              " Q" +
-              (p.x + (735 - p.x) * 0.47) +
-              " " +
-              Math.max(18, Math.min(p.y, 162) - (735 - p.x) * 0.16) +
-              " 734 163";
-            return (
-              <g
-                key={p.id}
-                className="ce-geo-line"
-                data-hit={!!p.hits}
-                opacity={selected && selected.id !== p.id ? 0.15 : 1}
-              >
-                <path d={d} opacity=".44" />
-                <path d={d} className="ce-trail" />
-              </g>
-            );
-          })}
+          {pins
+            .filter((p, i) => i < 18 || p.id === hover)
+            .map((p) => {
+              const d =
+                "M" +
+                p.x +
+                "," +
+                p.y +
+                " Q" +
+                (p.x + (735 - p.x) * 0.47) +
+                " " +
+                Math.max(18, Math.min(p.y, 162) - (735 - p.x) * 0.16) +
+                " 734 163";
+              return (
+                <g
+                  key={p.id}
+                  className="ce-geo-line"
+                  data-hit={!!p.hits}
+                  opacity={selected && selected.id !== p.id ? 0.15 : 1}
+                >
+                  <path d={d} opacity=".44" />
+                  <path d={d} className="ce-trail" />
+                </g>
+              );
+            })}
           {pins.map((p) => (
             <g
               key={p.id}
@@ -213,10 +261,13 @@ export default function LocalMap({
               <title>
                 {geoName(p) +
                   " · " +
-                  msg("{0} 次访问", num(p.requests)) +
+                  countText(p.requests) +
                   " · " +
-                  msg("{0} 次命中", num(p.hits))}
+                  hitText(p.hits)}
               </title>
+              {honeypot && p.hits > 0 && (
+                <circle cx={p.x} cy={p.y} r={10} className="ce-clue-ring" />
+              )}
               <circle
                 cx={p.x}
                 cy={p.y}
@@ -239,14 +290,27 @@ export default function LocalMap({
               )}
             </g>
           ))}
+          {honeypot && (
+            <g
+              transform="translate(734 162)"
+              className="ce-map-hive"
+              aria-hidden
+            >
+              <path d="M0 -39L34 -19.5V19.5L0 39L-34 19.5V-19.5Z" />
+              <path
+                d="M0 -46L40 -23V23L0 46L-40 23V-23Z"
+                strokeDasharray="3 4"
+              />
+            </g>
+          )}
           <foreignObject x="664" y="127" width="140" height="134">
             <div
               className="ce-map-dest"
               title={host + msg(" · 接入点示意，不代表地理位置")}
             >
-              <IconDevice kind="edge" />
+              <IconDevice kind={honeypot ? "honeypot" : "edge"} />
               <strong>{host}</strong>
-              <small>{msg("网站接入点")}</small>
+              <small>{honeypot ? msg("蜜罐接入点") : msg("网站接入点")}</small>
             </div>
           </foreignObject>
         </svg>
@@ -260,7 +324,9 @@ export default function LocalMap({
                   ? msg("该地区暂无可定位流量")
                   : data.requests
                     ? msg("当前访问尚无可定位的公网来源")
-                    : msg("等待网站访问")}
+                    : honeypot
+                      ? msg("等待首次捕获")
+                      : msg("等待网站访问")}
           </span>
         )}
         {open && (
@@ -310,11 +376,17 @@ export default function LocalMap({
           <span>
             <MapPin size={13} />
             {selected
-              ? geoName(selected) +
-                msg(" · 访问 ") +
-                num(selected.requests) +
-                msg(" / 命中 ") +
-                num(selected.hits)
+              ? honeypot
+                ? geoName(selected) +
+                  " · " +
+                  countText(selected.requests) +
+                  " · " +
+                  hitText(selected.hits)
+                : geoName(selected) +
+                  msg(" · 访问 ") +
+                  num(selected.requests) +
+                  msg(" / 命中 ") +
+                  num(selected.hits)
               : msg("本机 / 内网 ") +
                 num(local) +
                 msg(" · 未定位 ") +
@@ -334,12 +406,14 @@ export default function LocalMap({
               title={geoName(p)}
               onMouseEnter={() => highlight(p.id)}
               onMouseLeave={() => highlight("")}
+              onFocus={() => highlight(p.id)}
+              onBlur={() => highlight("")}
               onClick={() =>
                 choose(chinaRegions.includes(p.country) ? "CN" : p.country)
               }
             >
               <i>{i + 1}</i>
-              <span>{p.city || geoName(p)}</span>
+              <span>{mapCity(p.city) || geoName(p)}</span>
               <b>{num(p.requests)}</b>
             </button>
           ))}

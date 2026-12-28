@@ -180,12 +180,7 @@ func (t *telemetry) query(ctx context.Context, site string, q analysisRequest) (
 	}
 	end := window.end
 	start := end - count*step
-	r := &analysisResult{Site: site, Geo: "ready", Connected: t.connected, Dropped: t.dropped.Load(), Page: q.Page, Trend: make([]trendPoint, count)}
-	if t.geoFailed.Load() {
-		r.Geo = "unavailable"
-	} else if t.resolver.Load() == nil {
-		r.Geo = "loading"
-	}
+	r := &analysisResult{Site: site, Geo: t.geoStatus(), Connected: t.connected, Dropped: t.dropped.Load(), Page: q.Page, Trend: make([]trendPoint, count)}
 	for i := range r.Trend {
 		r.Trend[i].Start = start + int64(i)*step
 	}
@@ -341,13 +336,7 @@ func (t *telemetry) query(ctx context.Context, site string, q analysisRequest) (
 	r.Categories = ranked(methods)
 	r.SourceCount = len(sources)
 	if q.View == "overview" {
-		for _, p := range places {
-			r.Places = append(r.Places, *p)
-		}
-		slices.SortFunc(r.Places, func(a, b regionCount) int {
-			return cmp.Or(b.Requests-a.Requests, b.Hits-a.Hits, strings.Compare(a.Country, b.Country), strings.Compare(a.City, b.City), cmp.Compare(a.Lat, b.Lat), cmp.Compare(a.Lon, b.Lon))
-		})
-		r.Places = mapPlaces(r.Places)
+		r.Places = rankedPlaces(places)
 		return r, nil
 	}
 	associate(sources, groups)
@@ -381,6 +370,27 @@ func (t *telemetry) query(ctx context.Context, site string, q analysisRequest) (
 		r.Logs = pageSlice(r.Logs, r, window)
 	}
 	return r, nil
+}
+
+func (t *telemetry) geoStatus() string {
+	if t.geoFailed.Load() {
+		return "unavailable"
+	}
+	if t.resolver.Load() == nil {
+		return "loading"
+	}
+	return "ready"
+}
+
+func rankedPlaces(places map[regionCount]*regionCount) []regionCount {
+	rows := make([]regionCount, 0, len(places))
+	for _, p := range places {
+		rows = append(rows, *p)
+	}
+	slices.SortFunc(rows, func(a, b regionCount) int {
+		return cmp.Or(b.Requests-a.Requests, b.Hits-a.Hits, strings.Compare(a.Country, b.Country), strings.Compare(a.City, b.City), cmp.Compare(a.Lat, b.Lat), cmp.Compare(a.Lon, b.Lon))
+	})
+	return mapPlaces(rows)
 }
 
 // The map draws at most 48 pins even when focused on a single country.

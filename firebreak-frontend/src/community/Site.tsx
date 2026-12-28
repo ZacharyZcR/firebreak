@@ -1,3 +1,5 @@
+import { useWebSettings, WebSettings, webName } from "./WebEntry";
+import { Path } from "./ModePath";
 import { diagnostic } from "@/i18n/diagnostics";
 import { msg, perLocale } from "@/i18n";
 import { useState } from "react";
@@ -36,6 +38,9 @@ import {
   useTask,
 } from "./ui";
 import { Dashboard } from "./Dashboard";
+import { ChooseMode, ModeSetup } from "./Modes";
+import { TrapHome } from "./TrapHome";
+import { modeView } from "./mode";
 
 const options = perLocale(
   () =>
@@ -50,53 +55,9 @@ const options = perLocale(
         msg("指定业务上游，由 Edge 转发请求。"),
         "waf",
       ],
-      honeypot: [
-        msg("独立蜜罐"),
-        msg("隔离整个入口，无需配置上游。"),
-        "honeypot",
-      ],
     }) as const,
 );
 type Method = keyof ReturnType<typeof options>;
-function Path({ mode, active = false }: { mode: Method; active?: boolean }) {
-  return (
-    <div className={"ce-path" + (active ? " connected" : "")}>
-      <div>
-        <IconDevice kind="internet" />
-        <b>{msg("客户端")}</b>
-      </div>
-      <span />
-      <div>
-        <IconDevice kind={mode === "nginx" ? "nginx" : "edge"} />
-        <b>{mode === "nginx" ? "Nginx" : "Edge"}</b>
-      </div>
-      <span />
-      <div>
-        <IconDevice
-          kind={
-            mode === "honeypot" ? "honeypot" : mode === "nginx" ? "edge" : "web"
-          }
-        />
-        <b>
-          {mode === "honeypot"
-            ? msg("隔离响应")
-            : mode === "nginx"
-              ? "Edge"
-              : msg("业务服务")}
-        </b>
-      </div>
-      {mode === "nginx" && (
-        <>
-          <span />
-          <div>
-            <IconDevice kind="web" />
-            <b>{msg("原站")}</b>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
 function Ruler({ index }: { index: number }) {
   return (
     <ol className="ce-steps">
@@ -126,11 +87,9 @@ function Profile({ mode, enforce }: { mode: Method; enforce: boolean }) {
           [msg("业务入口"), mode === "nginx" ? msg("原站监听端口") : s.listen],
           [
             msg("策略"),
-            mode === "honeypot"
-              ? msg("隔离响应")
-              : (s.plan ? s.plan.protectionMode === "enforce" : enforce)
-                ? msg("拦截模式")
-                : msg("仅观察"),
+            (s.plan ? s.plan.protectionMode === "enforce" : enforce)
+              ? msg("拦截模式")
+              : msg("仅观察"),
           ],
           [msg("管理端"), location.host],
         ]}
@@ -140,11 +99,9 @@ function Profile({ mode, enforce }: { mode: Method; enforce: boolean }) {
           ? msg(
               "生成计划和预检均保留原站配置。确认上线时才会替换配置、重载并验证回源。",
             )
-          : mode === "waf"
-            ? msg(
-                "接入后，将反向代理指向业务入口，并保留原始 Host。管理端仅限本机访问。",
-              )
-            : msg("仅返回内置维护响应。只保存匿名会话摘要，不执行请求内容。")}
+          : msg(
+              "接入后，将反向代理指向业务入口，并保留原始 Host。管理端仅限本机访问。",
+            )}
       </p>
     </Panel>
   );
@@ -213,7 +170,7 @@ function Setup({ initial }: { initial: Method }) {
     updatedAt: p?.updatedAt,
     mode,
     origin: mode === "waf" ? origin.trim() : "",
-    enforce: mode !== "honeypot" && enforce,
+    enforce,
   };
   const filtered = sites?.filter((v) =>
     (v.domain + " " + v.engine).toLowerCase().includes(query.toLowerCase()),
@@ -285,14 +242,22 @@ function Setup({ initial }: { initial: Method }) {
           </Status>
         }
       >
+        {!p && (
+          <Button variant="outline" asChild>
+            <a href="#site">
+              <ArrowLeft />
+              {msg("返回模式选择")}
+            </a>
+          </Button>
+        )}
         <Action to="secvec/test">{msg("离线测试 WAF")}</Action>
       </Heading>
       <Ruler index={!p && step === 1 && checking ? 2 : step} />
       <div className="ce-split">
         <div className="ce-stack">
           {!p && step === 0 && (
-            <div className="ce-options">
-              {(Object.keys(options()) as Method[]).map((k) => (
+            <div className="ce-options ce-waf-options">
+              {(["nginx", "waf"] as const).map((k) => (
                 <button
                   key={k}
                   aria-pressed={k === mode}
@@ -516,31 +481,22 @@ function Setup({ initial }: { initial: Method }) {
                     </small>
                   </label>
                 )}
-                {mode !== "honeypot" && (
-                  <>
-                    <Toggle
-                      label={msg("拦截高可信攻击")}
-                      disabled={checking}
-                      checked={enforce}
-                      onCheckedChange={toggle}
-                    />
-                    <Note>
-                      {enforce
-                        ? msg(
-                            "SecVec 在回源前拦截高可信攻击。自定义规则需手动启用。",
-                          )
-                        : msg(
-                            "仅观察并记录命中，SecVec 和自定义规则均不拦截。",
-                          )}
-                    </Note>
-                  </>
-                )}
+
+                <Toggle
+                  label={msg("拦截高可信攻击")}
+                  disabled={checking}
+                  checked={enforce}
+                  onCheckedChange={toggle}
+                />
+                <Note>
+                  {enforce
+                    ? msg(
+                        "SecVec 在回源前拦截高可信攻击。自定义规则需手动启用。",
+                      )
+                    : msg("仅观察并记录命中，SecVec 和自定义规则均不拦截。")}
+                </Note>
                 <Button disabled={!domain || checking}>
-                  {mode === "nginx"
-                    ? msg("生成接入计划")
-                    : mode === "waf"
-                      ? msg("验证上游")
-                      : msg("核对蜜罐入口")}
+                  {mode === "nginx" ? msg("生成接入计划") : msg("验证上游")}
                   <ArrowRight />
                 </Button>
               </form>
@@ -551,19 +507,11 @@ function Setup({ initial }: { initial: Method }) {
                     [msg("域名"), domain],
                     [
                       msg("运行模式"),
-                      mode === "waf"
-                        ? enforce
-                          ? msg("拦截模式")
-                          : msg("仅观察")
-                        : msg("独立蜜罐"),
+                      enforce ? msg("拦截模式") : msg("仅观察"),
                     ],
                     [msg("业务入口"), s.listen],
-                    ...(mode === "waf"
-                      ? ([
-                          [msg("业务上游"), origin],
-                          [msg("HEAD 响应"), "HTTP " + probe?.status],
-                        ] as [string, string][])
-                      : []),
+                    [msg("业务上游"), origin],
+                    [msg("HEAD 响应"), "HTTP " + probe?.status],
                   ]}
                 />
                 {!!probe?.status && probe.status >= 400 && (
@@ -650,6 +598,7 @@ function Manage({ close }: { close: () => void }) {
     [origin, setOrigin] = useState(policy.origin || ""),
     [remove, setRemove] = useState(false);
   const task = useTask();
+  const web = useWebSettings(s);
   const update = () =>
     void task.run(async () => {
       const payload = {
@@ -661,39 +610,52 @@ function Manage({ close }: { close: () => void }) {
             ? "detach"
             : "manual",
         revision: policy.revision,
-        domain: host,
+        domain: trap && !remove ? "" : host,
         mode: policy.mode,
         origin,
         enforce: mode,
         decoyPath: policy.decoyPath,
+        ...(trap && !remove ? web.params : {}),
         planId: p?.id,
         updatedAt: p?.updatedAt,
         confirm: true,
       };
       const res = await api<Plan>("admission", payload);
-      reload();
+      await reload();
       if (res.error) throw Error(res.error);
       close();
-      toast(remove ? msg("网站已移除") : msg("配置已更新"));
+      if (remove) location.hash = "site";
+      toast(
+        remove
+          ? trap
+            ? msg("纯蜜罐已停用")
+            : msg("网站已移除")
+          : msg("配置已更新"),
+      );
     });
   return (
     <DetailDrawer
-      title={msg("网站接入管理")}
-      description={host}
+      title={trap ? msg("蜜罐入口管理") : msg("网站接入管理")}
+      description={trap ? s.listen : host}
       onClose={close}
     >
-      {p ? (
+      {trap && !remove ? (
+        <WebSettings web={web} disabled={task.busy} onEdit={task.clear} />
+      ) : p ? (
         <Verify plan={p} />
       ) : (
         <KV
           items={[
-            [msg("网站"), host],
+            [
+              trap ? msg("蜜罐入口") : msg("网站"),
+              trap ? msg("任意 IP / 域名") : host,
+            ],
             [msg("业务入口"), s.listen],
             [msg("版本"), "v" + policy.revision],
           ]}
         />
       )}
-      {!p && !remove && <ProxyGuide />}
+      {!p && !trap && !remove && <ProxyGuide />}
       {!p && !trap && !remove && (
         <label>
           {msg("业务上游")}
@@ -725,30 +687,52 @@ function Manage({ close }: { close: () => void }) {
         </>
       )}
       <Note error={task.error} />
-      {(!trap || remove) && (
+      {(!trap || remove || (web.valid && web.dirty)) && (
         <Confirm
-          key={JSON.stringify([origin, mode, remove])}
+          key={JSON.stringify([origin, mode, remove, web.page, web.listen])}
           danger={remove}
           label={
-            remove ? (p ? msg("恢复并移除") : msg("移除网站")) : msg("应用变更")
+            remove
+              ? p
+                ? msg("恢复并移除")
+                : trap
+                  ? msg("停用纯蜜罐")
+                  : msg("移除网站")
+              : msg("应用变更")
           }
           busy={task.busy}
           summary={
             remove
               ? p
                 ? msg("恢复原配置并重载 Nginx，结束本机接入")
-                : msg("停止处理本站请求，保留本机事件记录")
-              : msg("确认更新 {0} 的防护配置", host)
+                : trap
+                  ? msg(
+                      "停用后将清除入口和暂存的防护配置，保留捕获记录。如要恢复回源，请使用切换模式。",
+                    )
+                  : msg("停止处理本站请求，保留本机事件记录")
+              : trap
+                ? msg(
+                    "将 {0} 的默认响应更新为 {1}",
+                    web.listen,
+                    webName(web.page),
+                  ) +
+                  (web.listen !== s.listen ? msg("，原监听地址将停用。") : "")
+                : msg("确认更新 {0} 的防护配置", host)
           }
           onConfirm={update}
         />
       )}
       <Button
-        variant={remove ? "outline" : "destructive"}
+        className={trap && !remove ? "ce-web-stop" : undefined}
+        variant={remove || trap ? "outline" : "destructive"}
         disabled={task.busy}
         onClick={() => setRemove(!remove)}
       >
-        {remove ? msg("取消移除") : msg("移除网站…")}
+        {remove
+          ? msg("取消移除")
+          : trap
+            ? msg("停用纯蜜罐…")
+            : msg("移除网站…")}
       </Button>
     </DetailDrawer>
   );
@@ -756,24 +740,38 @@ function Manage({ close }: { close: () => void }) {
 export function SitePage({ tab }: { tab?: string }) {
   const { s, admin } = useEdge(),
     [manage, open] = useState(false);
-  if (!current(s).active)
+  const { live, selected } = modeView(s, "site/" + (tab || ""));
+  const managePanel = admin && manage && (
+    <Manage
+      key={s.plan?.updatedAt || s.edge.policy.revision}
+      close={() => open(false)}
+    />
+  );
+  if ((live && tab === "modes") || (!live && !selected && !s.plan))
+    return <ChooseMode />;
+  if (selected && live !== selected && (live || selected === "honeypot")) {
+    return (
+      <>
+        <ModeSetup key={selected} mode={selected} manage={() => open(true)} />
+        {managePanel}
+      </>
+    );
+  }
+  if (!live)
     return (
       <Setup
         key={s.plan?.id || tab}
-        initial={
-          tab === "honeypot" ? "honeypot" : tab === "manual" ? "waf" : "nginx"
-        }
+        initial={tab === "manual" ? "waf" : "nginx"}
       />
     );
   return (
     <>
-      <Dashboard manage={() => open(true)} />
-      {admin && manage && (
-        <Manage
-          key={s.plan?.updatedAt || s.edge.policy.revision}
-          close={() => open(false)}
-        />
+      {live === "honeypot" ? (
+        <TrapHome manage={() => open(true)} />
+      ) : (
+        <Dashboard manage={() => open(true)} />
       )}
+      {managePanel}
     </>
   );
 }

@@ -41,16 +41,34 @@ func host(s string) string {
 }
 
 func Normalize(c contracts.Policy) (contracts.Policy, error) {
-	c.Site = host(c.Site)
+	if c.Mode == contracts.Honeypot && (c.Site == "" || c.Site == contracts.StandaloneSite) {
+		c.Site = contracts.StandaloneSite
+	} else {
+		c.Site = host(c.Site)
+	}
 	if c.Site == "" {
 		return c, errors.New("需要单个明确的域名或 IP")
 	}
 	switch c.Mode {
 	case contracts.Honeypot:
+		if c.WebBind != "" && c.WebBind != "0.0.0.0" && c.WebBind != "127.0.0.1" {
+			return c, errors.New("不支持的蜜罐监听地址")
+		}
+		if c.WebPort < 0 || c.WebPort > 65535 {
+			return c, errors.New("监听端口应为 1 到 65535 的整数")
+		}
+		switch c.WebPage {
+		case "", "docs", "spring", "php":
+		default:
+			return c, errors.New("不支持的蜜罐页面")
+		}
 		if c.Origin != "" || c.Enforce || c.DecoyPath != "" {
 			return c, errors.New("独立蜜罐不能配置上游、阻断或额外诱导路径")
 		}
 	case contracts.WAF:
+		if c.WebPort != 0 || c.WebPage != "" || c.WebBind != "" {
+			return c, errors.New("仅纯蜜罐模式可设置 Web 入口")
+		}
 		u, err := url.Parse(c.Origin)
 		if err != nil || u == nil || (u.Scheme != "http" && u.Scheme != "https") || host(u.Host) == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.Path != "" && u.Path != "/" {
 			return c, errors.New("需要单个 HTTP 或 HTTPS 上游地址，不含账号、路径或参数")

@@ -17,6 +17,7 @@ import (
 )
 
 type App struct {
+	business  *businessRuntime
 	store     *store
 	inspector *engine.Engine
 	matched   atomic.Uint64
@@ -90,11 +91,27 @@ func (a *App) Apply(c contracts.Policy) error {
 	if err != nil {
 		return err
 	}
-	if err = a.store.save(g.Current()); err != nil {
+	var paused *contracts.Policy
+	if next, old := g.Current(), a.Current(); next.Mode == contracts.Honeypot && old.Site == next.Site {
+		if old.Mode == contracts.WAF {
+			paused = &old
+		} else {
+			paused = a.PausedWAF(old)
+		}
+	}
+	finish, err := a.prepareListener(g.Current(), false)
+	if err != nil {
 		g.Close()
 		return err
 	}
-	if old := a.active.Swap(g); old != nil {
+	if err = a.store.save(g.Current(), paused); err != nil {
+		finish(false)
+		g.Close()
+		return err
+	}
+	old := a.active.Swap(g)
+	finish(true)
+	if old != nil {
 		old.Close()
 	}
 	a.store.TryRecord(contracts.Event{ID: uuid.NewString(), Time: time.Now().UTC(), Kind: "config", Result: contracts.DetectionResult{Action: c.Mode, Evidence: contracts.Evidence{Coverage: "config"}}})
@@ -104,6 +121,11 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g := a.active.Load()
 	if g == nil {
 		http.Error(w, "Site not configured", http.StatusServiceUnavailable)
+		return
+	}
+	if a.business != nil && !a.business.accepts(r, g.Current()) {
+		w.Header().Set("Connection", "close")
+		http.Error(w, "Listener retired", http.StatusMisdirectedRequest)
 		return
 	}
 	g.ServeHTTP(w, r)

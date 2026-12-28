@@ -159,13 +159,17 @@ func (s *server) status(ctx context.Context, u user) any {
 		state.Stats.Partial = report.ObservationTruncated
 		state.Stats.Failed = report.ObservationErrors
 	}
+	var paused *contracts.Policy
+	if u.Role == "admin" && p == nil {
+		paused = s.App.PausedWAF(state.Policy)
+	}
 	if u.Role != "admin" {
 		state.Policy.Origin = ""
 	}
 	var minutes, models int
 	_ = s.db.QueryRow("SELECT minutes,(SELECT count(*) FROM ai_model_profiles) FROM schedule WHERE id=1").Scan(&minutes, &models)
 	mounts := s.decoys.list(state.Policy, p)
-	return map[string]any{"mounts": mounts, "localRouting": s.localRouting, "user": u, "engine": report.SecVec, "secvecVersion": policy.SecVecVersion, "semanticHTTP": policy.SecVecHTTPEnabled, "observed": report.Observed, "inspected": report.Inspected, "wouldBlock": report.WouldBlock, "generation": report.Generation, "rules": len(report.Rules), "edge": state, "plan": p, "listen": s.Business, "ai": models > 0, "minutes": minutes, "nginxDecoyPath": s.decoys.current(p), "traffic": s.traffic.read(key)}
+	return map[string]any{"pausedWaf": paused, "mounts": mounts, "localRouting": s.localRouting, "user": u, "engine": report.SecVec, "secvecVersion": policy.SecVecVersion, "semanticHTTP": policy.SecVecHTTPEnabled, "observed": report.Observed, "inspected": report.Inspected, "wouldBlock": report.WouldBlock, "generation": report.Generation, "rules": len(report.Rules), "edge": state, "plan": p, "listen": edge.BusinessAddress(s.Business, state.Policy), "defaultListen": s.Business, "localProxy": s.LocalProxy, "ai": models > 0, "minutes": minutes, "nginxDecoyPath": s.decoys.current(p), "traffic": s.traffic.read(key)}
 }
 
 type change struct {
@@ -177,6 +181,9 @@ type change struct {
 	Origin       string    `json:"origin"`
 	Enforce      *bool     `json:"enforce,omitempty"`
 	DecoyPath    string    `json:"decoyPath"`
+	WebPage      string    `json:"webPage"`
+	WebBind      string    `json:"webBind"`
+	WebPort      int       `json:"webPort"`
 	UpdatedAt    time.Time `json:"updatedAt"`
 	PreviousPath string    `json:"previousPath"`
 	Confirm      bool      `json:"confirm"`
@@ -230,17 +237,50 @@ func (s *server) changeSite(ctx context.Context, q change) (any, error) {
 		enforce = *q.Enforce
 	} else if old.Mode == contracts.WAF && q.Mode == contracts.WAF {
 		enforce = old.Enforce
+	} else if q.Mode == contracts.WAF && old.Mode == contracts.Honeypot {
+		if paused := s.App.PausedWAF(old); paused != nil {
+			enforce = paused.Enforce
+		}
 	}
 	if q.Action == "manual" || q.Action == "probe" {
 		if p != nil {
 			return nil, errors.New("已有 Nginx 计划，请先取消或恢复原配置")
 		}
-		next, err := local.Normalize(contracts.Policy{Site: q.Domain, Revision: q.Revision, Mode: q.Mode, Origin: q.Origin, Enforce: enforce, DecoyPath: q.DecoyPath})
+		// Preserve the local journal and paused policy on WAF -> trap.
+		// A fresh trap gets a single host-independent key from Normalize.
+		if q.Mode == contracts.Honeypot && q.Domain == "" {
+			q.Domain = old.Site
+		}
+		if q.WebBind != "" && s.LocalProxy {
+			return nil, errors.New("本机代理模式不能更改监听地址")
+		}
+		next, err := local.Normalize(contracts.Policy{Site: q.Domain, WebBind: q.WebBind, Revision: q.Revision, Mode: q.Mode, Origin: q.Origin, Enforce: enforce, DecoyPath: q.DecoyPath, WebPage: q.WebPage, WebPort: q.WebPort})
 		if err != nil {
 			return nil, err
 		}
-		if old.Site != "" && old.Site != next.Site {
+		bindFirstSite := old.Mode == contracts.Honeypot && old.Site == contracts.StandaloneSite && next.Mode == contracts.WAF
+		if old.Site != "" && old.Site != next.Site && !bindFirstSite {
 			return nil, errors.New("社区版仅支持一个网站，请先移除原网站")
+		}
+		// Preflight and apply must agree, even if another administrator
+		// changed a mount or auto-ban rule after the form was opened.
+		if old.Site != "" && old.Mode != next.Mode {
+			if old.DecoyPath != "" || len(s.decoys.paths(manualKey(old))) > 0 {
+				return nil, errors.New("请先卸载现有蜜罐再切换网站类型")
+			}
+			if s.decoys.baseMount(old).Auto != nil {
+				return nil, errors.New("请先关闭入口自动封禁，再切换模式")
+			}
+		}
+		if _, port, _ := net.SplitHostPort(edge.BusinessAddress(s.Business, next)); port != "" {
+			if _, adminPort, _ := net.SplitHostPort(s.Management); adminPort == port {
+				return nil, errors.New("蜜罐与管理端不能使用相同端口")
+			}
+		}
+		if q.Action == "probe" {
+			if err := s.App.CheckListener(next); err != nil {
+				return nil, err
+			}
 		}
 		if next.Mode == contracts.WAF {
 			u, _ := url.Parse(next.Origin)
@@ -251,7 +291,7 @@ func (s *server) changeSite(ctx context.Context, q change) (any, error) {
 					port = "443"
 				}
 			}
-			for _, addr := range []string{s.Business, s.Management} {
+			for _, addr := range []string{s.Business, s.Management, edge.BusinessAddress(s.Business, old)} {
 				_, used, _ := net.SplitHostPort(addr)
 				if port == used {
 					ips, e := net.DefaultResolver.LookupIPAddr(ctx, u.Hostname())
@@ -290,9 +330,6 @@ func (s *server) changeSite(ctx context.Context, q change) (any, error) {
 		}
 		if old.Site != "" {
 			mounts := s.decoys.paths(manualKey(old))
-			if len(mounts) > 0 && old.Mode != next.Mode {
-				return nil, errors.New("请先卸载现有蜜罐再切换网站类型")
-			}
 			if next.DecoyPath != "" && len(mounts) >= maxDecoys {
 				return nil, errors.New("最多挂载 3 个蜜罐")
 			}
@@ -320,6 +357,17 @@ func (s *server) changeSite(ctx context.Context, q change) (any, error) {
 			if err = s.decoys.clearBase(ctx, old); err != nil {
 				return nil, err
 			}
+		}
+		if bindFirstSite {
+			previous := s.access.state.Load()
+			if err = s.activateAccess(next.Site); err != nil {
+				return nil, err
+			}
+			defer func() {
+				if s.App.Current().Site == old.Site {
+					s.access.state.Store(previous)
+				}
+			}()
 		}
 		if err = s.App.Apply(next); err != nil {
 			return nil, err
