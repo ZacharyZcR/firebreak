@@ -50,6 +50,7 @@ type Version struct {
 	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
 }
 type Policy struct {
+	SecVecActions   *SecVecActions                `json:"secvecActions,omitempty"`
 	Blacklist       *BlacklistPolicy              `json:"blacklist,omitempty"`
 	Whitelist       *WhitelistPolicy              `json:"whitelist,omitempty"`
 	Exceptions      *ExceptionPolicy              `json:"httpExceptions,omitempty"`
@@ -95,6 +96,8 @@ type Match struct {
 	Diagnostics   Diagnostics        `json:"diagnostics"`
 }
 type Report struct {
+	SecVecActionSupport  string                   `json:"secvecActionSupport,omitempty"`
+	SecVecActionRevision int64                    `json:"secvecActionRevision,omitempty"`
 	BlacklistSupport     string                   `json:"blacklistSupport,omitempty"`
 	BlacklistRevision    int64                    `json:"blacklistRevision,omitempty"`
 	BlacklistCounts      map[string]BlacklistStat `json:"blacklistCounts24h,omitempty"`
@@ -224,6 +227,7 @@ type HTTPCount struct {
 }
 
 type WebsiteTraffic struct {
+	SecVecRequestTier    int             `json:"secvecRequestTier,omitempty"`
 	ShieldEnabled        *bool           `json:"shieldEnabled,omitempty"`
 	SecVecHits           *uint64         `json:"secvecHits,omitempty"`
 	Observation          string          `json:"observation,omitempty"`

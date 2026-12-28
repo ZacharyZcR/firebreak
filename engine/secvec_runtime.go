@@ -450,6 +450,7 @@ func (e *Engine) evaluateSecVecRequestStage2(
 	redactMode string,
 	evCfg p.EvidenceConfig,
 	rt *secvecRuntime,
+	actions *p.SecVecActions,
 	now time.Time,
 ) (blocked bool, svHit bool, svBenignSuppressed bool) {
 	if rt == nil || rt.guard == nil || rt.svEngine == nil || excluded {
@@ -858,15 +859,24 @@ func (e *Engine) evaluateSecVecRequestStage2(
 		IncidentID:       incidentID,
 	}
 
-	// Only the standalone WAF may act on a calibrated attack. Neither a
-	// reporting exception, a review nor an HTTP shadow verdict can block.
+	// The distributed gate requires an explicit directive. Reporting thresholds,
+	// engine recommendations and shadow verdicts cannot enable it on their own.
 	decision, wouldDecision, modeStr := "observe", "", "observe"
 	localHit := e.localSecVecMode(mode) &&
 		verdict.IsAttack && !verdict.AllowlistVetoed && (tier == secvec.TierHigh || tier == secvec.TierCritical) &&
 		cred >= rt.cfg.EffectiveMinCredibility()
+	if !e.standalone && actions != nil {
+		threshold, scope := actions.ForHost(sample.Host)
+		// Temporary site sampling must never lower the enforcement floor.
+		eligible := verdict.IsAttack && !verdict.AllowlistVetoed && p.SecVecRank(tier) > 0 &&
+			cred >= rt.cfg.EffectiveMinCredibility() && rc != nil && !rc.Whitelisted &&
+			rc.SiteID != "" && p.CanonicalHost(rc.Host) == p.CanonicalHost(sample.Host)
+		svMeta.RequestPolicy = &p.SecVecDecision{Revision: actions.Revision, Source: scope, MinTier: threshold, Eligible: eligible}
+		localHit = eligible && threshold > 0 && p.SecVecRank(tier) >= threshold
+	}
 	// Keep telemetry and the original evidence. An isolated product name
 	// or display label can only explain its own complete candidate.
-	if localHit && len(paramHits) == 1 && !anyTimeBlindPrim && !dec.HighDensityBomb && !isDebugProbe &&
+	if e.standalone && localHit && len(paramHits) == 1 && !anyTimeBlindPrim && !dec.HighDensityBomb && !isDebugProbe &&
 		!bodyTruncated && !dissect.bombTruncated && !dissect.contentTypeSpoofed && !dissect.hasHPP &&
 		!dissect.hasDuplicateJSONKeys && dissect.totalExtracted <= MaxSecVecCandidateSlots {
 		hit := &paramHits[0]
