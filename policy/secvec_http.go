@@ -7,7 +7,7 @@ import (
 	"github.com/yaklang/secvec"
 )
 
-const SecVecVersion = "0.4.0"
+const SecVecVersion = "0.4.2"
 const SecVecBuiltin = "builtin-v" + SecVecVersion
 const SecVecMaxPacket = 128 << 10
 
