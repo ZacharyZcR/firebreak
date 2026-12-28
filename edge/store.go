@@ -117,8 +117,31 @@ func (s *store) load() (c contracts.Policy, err error) {
 
 var ErrConflict = errors.New("配置已变更，请刷新后重试")
 
-func (s *store) save(c contracts.Policy) error {
-	data, err := json.Marshal(c)
+// Keep the suspended upstream private to the device, in the same CAS write as
+// the active gateway. Never pass it to a honeypot handler or public status.
+type savedSite struct {
+	contracts.Policy
+	Paused *contracts.Policy `json:"pausedWaf,omitempty"`
+}
+
+func (a *App) PausedWAF(current contracts.Policy) *contracts.Policy {
+	if current.Mode != contracts.Honeypot || current.Site == "" {
+		return nil
+	}
+	var data []byte
+	var saved savedSite
+	if err := a.store.db.QueryRow("SELECT config FROM site WHERE id=1 AND revision=?", current.Revision).Scan(&data); err != nil || json.Unmarshal(data, &saved) != nil {
+		return nil
+	}
+	p := saved.Paused
+	if p == nil || p.Site != current.Site || p.Mode != contracts.WAF || saved.Mode != contracts.Honeypot || saved.Site != current.Site {
+		return nil
+	}
+	return p
+}
+
+func (s *store) save(c contracts.Policy, paused *contracts.Policy) error {
+	data, err := json.Marshal(savedSite{Policy: c, Paused: paused})
 	if err != nil {
 		return err
 	}

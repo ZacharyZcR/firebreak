@@ -4,6 +4,13 @@ import { locale } from "./locale.ts";
 // including the original error text, and localize only recognized diagnostics.
 const diagnostics: Readonly<Record<string, string>> = {
   // Local console
+  "不支持的蜜罐监听地址":"Unsupported honeypot bind address.",
+  "本机代理模式不能更改监听地址":"The bind address is fixed in local proxy mode.",
+  "蜜罐与管理端不能使用相同端口":"Use a different port from the management console.",
+  "监听端口应为 1 到 65535 的整数":"Enter a port from 1 to 65535.",
+  "不支持的蜜罐页面":"Unsupported honeypot page.",
+  "仅纯蜜罐模式可设置 Web 入口":"The Web endpoint is only available in standalone honeypot mode.",
+  "无法监听该端口，请检查端口占用或权限":"Cannot listen on this port. Check whether it is in use and whether you have permission.",
   "请填写有效 IP 或 CIDR，不支持全网地址段":
     "Enter a valid IP or CIDR. A range covering all addresses is not supported.",
   "请先更新本机 Edge 以支持入口策略":
@@ -40,6 +47,8 @@ const diagnostics: Readonly<Record<string, string>> = {
   "无法连接上游，请检查端口、协议和证书":
     "Cannot connect to the upstream. Check the port, protocol and certificate.",
   请确认站点与防护范围: "Confirm the site and protection scope.",
+  "请先关闭入口自动封禁，再切换模式": "Disable automatic bans on this entry before switching modes.",
+  请核对当前蜜罐入口: "Check the active honeypot entry.",
   请先卸载现有蜜罐再切换网站类型:
     "Unmount existing honeypots before changing the site type.",
   "最多挂载 3 个蜜罐": "You can mount up to three honeypots.",

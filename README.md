@@ -80,14 +80,16 @@ No origin is needed. Stop the other instance first, then start a dedicated liste
 ```sh
 ./bin/firebreak-community --data .data/honeypot \
   --listen 127.0.0.1:28080 --admin 127.0.0.1:29080 \
-  --site docs.test --mode honeypot
+  --mode honeypot
 ```
 
 In another terminal, verify the default response.
 
 ```sh
-curl -fsS -H 'Host: docs.test' http://127.0.0.1:28080/
+curl -fsS http://127.0.0.1:28080/
 ```
+
+A standalone honeypot needs no `--site`. It accepts HTTP requests for any IP or domain on the listening port. The example is local only. For other devices, select **All IPv4 interfaces** in the honeypot endpoint settings or start a fresh instance with `--listen 0.0.0.0:28080`. Open `http://<server-ip>:28080/` or use a domain pointing to the server. The console (`--admin`) always requires a loopback IP. Keep the traffic listener on loopback when using `--local-proxy`.
 
 On a fresh instance, you should see **`{"service":"documentation","status":"maintenance"}`**. FireBreak serves this response locally. [Add a honeypot package](#follow-a-decoy-session) to observe a sequence of interactions.
 
@@ -199,7 +201,7 @@ Use `--discover <directory>` to inspect a local configuration snapshot offline. 
 For a standalone listener without the console, stop the WAF and run the CLI with a separate directory. This mode serves a maintenance response. Use the [console build](#run-a-standalone-honeypot) to manage honeypot packages.
 
 ```sh
-./bin/firebreak --data .data/decoy --site docs.test --mode honeypot \
+./bin/firebreak --data .data/decoy --mode honeypot \
   --listen 127.0.0.1:28080 --admin 127.0.0.1:29080
 ```
 

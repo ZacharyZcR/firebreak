@@ -151,7 +151,7 @@ function EditRule({
   return (
     <WorkspaceModal
       title={title}
-      description={host + " · " + origins()[origin]}
+      description={current(s).displayHost + " · " + origins()[origin]}
       onClose={() => {
         if (!task.busy) close();
       }}
@@ -395,7 +395,7 @@ function AccessList({
   kind: Kind;
   initial: string;
 }) {
-  const { admin, at } = useEdge(),
+  const { s, admin, at } = useEdge(),
     { data, notice, reload } = useLoad<List>("access", at);
   const [query, search] = useState(initial),
     [status, filter] = useState("all"),
@@ -420,7 +420,7 @@ function AccessList({
     <>
       <Heading
         title={msg("黑白名单")}
-        tag={<span className="ce-site-name">{host}</span>}
+        tag={<span className="ce-site-name">{current(s).displayHost}</span>}
       >
         {admin && (
           <Button onClick={() => edit({ action: "add", kind })}>

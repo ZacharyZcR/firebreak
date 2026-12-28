@@ -17,6 +17,7 @@ import "./login.css";
 import "./analysis.css";
 import "./semantic.css";
 import "./controls.css";
+import "./modes.css";
 
 const nonce = document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce;
 if (nonce) setNonce(nonce);

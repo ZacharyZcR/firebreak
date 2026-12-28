@@ -80,7 +80,7 @@ func (d *managedDecoys) manual(c contracts.Policy, ip string, w http.ResponseWri
 		return true
 	}
 	if c.Mode == contracts.Honeypot || c.DecoyPath != "" && r.URL.EscapedPath() == c.DecoyPath {
-		return d.respond(d.route.Load(), c.Site, ip, d.baseMount(c), w, r)
+		return d.respond(d.route.Load(), c.Site, ip, d.baseMount(c), c.WebPage, w, r)
 	}
 	return false
 }
@@ -102,12 +102,12 @@ func (d *managedDecoys) serve(plan, ip string, w http.ResponseWriter, req *http.
 			if site == "" {
 				site = siteName(req.Host)
 			}
-			return d.respond(v, site, ip, m, w, req)
+			return d.respond(v, site, ip, m, "", w, req)
 		}
 	}
 	return false
 }
-func (d *managedDecoys) respond(v *routeSet, site, ip string, m mount, w http.ResponseWriter, req *http.Request) bool {
+func (d *managedDecoys) respond(v *routeSet, site, ip string, m mount, page string, w http.ResponseWriter, req *http.Request) bool {
 	ip = canonicalIP(ip)
 	now := time.Now().UTC()
 	mac := hmac.New(sha256.New, d.sessionKey)
@@ -124,6 +124,7 @@ func (d *managedDecoys) respond(v *routeSet, site, ip string, m mount, w http.Re
 		// The router has its own deadline. A peer closing after submission
 		// must not cancel evaluation of an already captured signal.
 		if r, err := t.run(context.WithoutCancel(req.Context()), c.Method, c.Signals, c.Body != ""); err == nil {
+			applyWebPage(page, &c, &r)
 			result = r
 			c.Reports = r.Reports
 			c.Disposition = ""
@@ -143,6 +144,9 @@ func (d *managedDecoys) respond(v *routeSet, site, ip string, m mount, w http.Re
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Robots-Tag", "noindex, nofollow")
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if page != "" && result.MIME == "text/html; charset=utf-8" {
+		isolatedHeaders(h)
+	}
 	h.Set("Content-Type", result.MIME)
 	if c.Code == 405 && !customTrapID.MatchString(c.Kind) {
 		h.Set("Allow", "GET, HEAD")

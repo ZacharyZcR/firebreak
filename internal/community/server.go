@@ -347,7 +347,7 @@ func (s *server) routes(ui http.Handler) http.Handler {
 		}
 		key := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/local/")
 		switch key {
-		case "GET traps", "GET mounts", "GET access", "POST captures", "GET status", "GET events", "POST analysis", "POST secvec", "GET rules", "GET patrol", "POST test", "POST rule-test", "POST logout":
+		case "GET trap-overview", "GET traps", "GET mounts", "GET access", "POST captures", "GET status", "GET events", "POST analysis", "POST secvec", "GET rules", "GET patrol", "POST test", "POST rule-test", "POST logout":
 		default:
 			if u.Role != "admin" {
 				fail(w, 403, "监控用户仅可查看和进行离线研判")
@@ -413,6 +413,9 @@ func (s *server) routes(ui http.Handler) http.Handler {
 				return
 			}
 			result, err = s.editTrap(ctx, q)
+		case "GET trap-overview":
+			w.Header().Set("Cache-Control", "no-store")
+			result, err = s.trapOverview(ctx, r.URL.Query().Get("site"), r.URL.Query().Get("period"), time.Now())
 		case "GET mounts":
 			result, err = s.mountStats(ctx)
 		case "GET access":

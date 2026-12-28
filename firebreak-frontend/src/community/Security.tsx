@@ -809,7 +809,11 @@ export function Security({ route = "" }: { route?: string }) {
     <>
       <Heading
         title={msg("安全分析")}
-        tag={active ? <span className="ce-site-name">{host}</span> : null}
+        tag={
+          active ? (
+            <span className="ce-site-name">{current(s).displayHost}</span>
+          ) : null
+        }
       >
         {active && <Range value={period} change={range} />}
       </Heading>

@@ -80,14 +80,16 @@ curl -fsS -H 'Host: demo.test' http://127.0.0.1:28080/
 ```sh
 ./bin/firebreak-community --data .data/honeypot \
   --listen 127.0.0.1:28080 --admin 127.0.0.1:29080 \
-  --site docs.test --mode honeypot
+  --mode honeypot
 ```
 
 在另一个终端验证默认响应。
 
 ```sh
-curl -fsS -H 'Host: docs.test' http://127.0.0.1:28080/
+curl -fsS http://127.0.0.1:28080/
 ```
+
+独立蜜罐无需 `--site`。它接受发往监听端口的任意域名或 IP 的 HTTP 请求。上例仅供本机验证。如需允许其他设备访问，可在「蜜罐态势 → 入口设置」选择「全部 IPv4 接口」，或在首次启动时使用 `--listen 0.0.0.0:28080`。通过服务器实际 IP 或解析到它的域名访问，例如 `http://<服务器 IP>:28080/`。管理端 `--admin` 只能绑定回环 IP。启用 `--local-proxy` 时请保留回环监听。
 
 全新实例应直接返回 **`{"service":"documentation","status":"maintenance"}`**。这条维护响应由 FireBreak 在本机生成。继续[挂载蜜罐包](#跟踪一次蜜罐会话)，就能观察后续交互。
 
@@ -199,7 +201,7 @@ curl -fsS -H 'Host: demo.test' http://127.0.0.1:28080/
 如需用命令行运行独立蜜罐，先停止 WAF 实例，换用独立的数据目录。该模式返回维护提示。如需管理蜜罐包，请使用[带控制台的程序](#运行独立蜜罐)。
 
 ```sh
-./bin/firebreak --data .data/decoy --site docs.test --mode honeypot \
+./bin/firebreak --data .data/decoy --mode honeypot \
   --listen 127.0.0.1:28080 --admin 127.0.0.1:29080
 ```
 

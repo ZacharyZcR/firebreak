@@ -1,3 +1,4 @@
+import { webTarget } from "./mode";
 import { msg, perLocale } from "@/i18n";
 import { builtInLabel } from "@/i18n/labels";
 import type { DeviceKind } from "@/device-kinds";
@@ -197,6 +198,7 @@ export function verificationTargets(
   path: string,
   listen = "",
   entries?: Plan["entries"],
+  trap?: { localProxy?: boolean },
 ): VerificationTarget[] {
   const host = site.includes(":") ? "[" + site + "]" : site;
   // Paths can come from imported ZIPs. Keep shell expansions and curl globs
@@ -209,6 +211,19 @@ export function verificationTargets(
       /[!'()*]/g,
       (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
     );
+  if (trap) {
+    const target = webTarget(listen, trap.localProxy);
+    const url = target.url.slice(0, -1) + suffix;
+    const proxyHeader = trap.localProxy ? ' -H "X-Real-IP: 127.0.0.1"' : "";
+    return [
+      {
+        id: "local",
+        label: msg("Edge 本机"),
+        url: target.direct ? url : undefined,
+        command: `curl -i --noproxy "*"${proxyHeader} "${url}"`,
+      },
+    ];
+  }
   const targets: VerificationTarget[] = [];
   function website(tls: boolean, port = tls ? 443 : 80) {
     const scheme = tls ? "https" : "http";
