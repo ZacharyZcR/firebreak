@@ -77,3 +77,77 @@ func TestLocalSemanticActionIsScopedToStandaloneWAF(t *testing.T) {
 		t.Fatal("fixture polluted live telemetry")
 	}
 }
+
+func TestScopedSecVecRequestGate(t *testing.T) {
+	for _, tc := range []struct {
+		name, host    string
+		threshold     int
+		shadow, block bool
+	}{
+		{"legacy", "shop.example", 0, false, false},
+		{"target", "shop.example", 4, false, true},
+		{"other", "other.example", 4, false, false},
+		{"shadow", "shop.example", 4, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, err := New(t.TempDir(), "test-edge")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := policy.Policy{Generation: 1, SecVec: policy.DefaultSecVecPolicy()}
+			if tc.threshold > 0 {
+				cfg.SecVecActions = &policy.SecVecActions{Revision: 2, Source: "global", Sites: map[string]int{"shop.example": tc.threshold}}
+			}
+			report, err := e.Apply(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.SecVecActionSupport != policy.SecVecActionCapability || (tc.threshold > 0 && report.SecVecActionRevision != 2) {
+				t.Fatal("missing receipt")
+			}
+			if cfg.SecVecActions != nil {
+				cfg.SecVecActions.Sites["shop.example"] = 0
+			}
+			var got []policy.Match
+			e.SetMatchSink(func(m policy.Match) { got = append(got, m) })
+			req := httptest.NewRequest("GET", demoRequest, nil)
+			req.Host = tc.host
+			rc := &RequestContext{SiteID: "demo", Host: req.Host, ProtectionMode: "enforce"}
+			w := httptest.NewRecorder()
+			stop := e.serve(w, req.WithContext(AttachRequestContext(req.Context(), rc)), tc.shadow)
+			if len(got) != 1 || got[0].SecVec == nil {
+				t.Fatal("missing request verdict")
+			}
+			if stop != tc.block || (w.Code == http.StatusForbidden) != tc.block || (got[0].Decision == "block") != tc.block {
+				t.Errorf("handled=%v status=%d action=%s tier=%s", stop, w.Code, got[0].Decision, got[0].SecVec.TriageTier)
+			}
+			if tc.block && (got[0].SecVec.RequestPolicy == nil || got[0].SecVec.RequestPolicy.Source != "site") {
+				t.Error("missing executed policy")
+			}
+		})
+	}
+}
+
+func TestSecVecDirectiveAfterUpgrade(t *testing.T) {
+	e, err := New(t.TempDir(), "edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := policy.Policy{Generation: 7, SecVec: policy.DefaultSecVecPolicy()}
+	if _, err = e.Apply(cfg); err != nil || e.SiteRequestTier("shop.example") != 0 {
+		t.Fatal("legacy snapshot", err)
+	}
+	cfg.SecVecActions = &policy.SecVecActions{Revision: 2, Default: 4, Source: "node"}
+	if _, err = e.Apply(cfg); err != nil || e.SiteRequestTier("shop.example") != 4 {
+		t.Fatal("first capable sync", err)
+	}
+	cfg.SecVecActions.Default = 1
+	if _, err = e.Apply(cfg); err == nil || e.SiteRequestTier("shop.example") != 4 {
+		t.Fatal("same revision changed")
+	}
+	cfg.SecVecActions.Revision = 3
+	cfg.SecVecActions.Default = 0
+	if _, err = e.Apply(cfg); err != nil || e.SiteRequestTier("shop.example") != 0 {
+		t.Fatal("return to alert", err)
+	}
+}

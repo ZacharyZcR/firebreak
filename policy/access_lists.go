@@ -14,6 +14,7 @@ const MaxBlacklistEntries = 512
 
 // AllSites must be explicit. An empty website selection never expands to the fleet.
 type BlacklistRule struct {
+	EdgeID    string     `json:"edgeId,omitempty"` // Controller-side scope, removed when projecting onto a single node.
 	ID        string     `json:"id"`
 	CIDR      string     `json:"cidr"`
 	AllSites  bool       `json:"allSites"`
@@ -159,7 +160,7 @@ func CheckAccessConflicts(b *BlacklistPolicy, w *WhitelistPolicy, now time.Time)
 			return err
 		}
 		for _, other := range b.Rules[:i] {
-			if !other.Active(now) || !r.overlapsSites(other.Hosts) {
+			if (other.EdgeID != "" && r.EdgeID != "" && other.EdgeID != r.EdgeID) || !other.Active(now) || !r.overlapsSites(other.Hosts) {
 				continue
 			}
 			op, _ := AccessPrefix(other.CIDR)

@@ -259,6 +259,7 @@ type SecVecContextFactor struct {
 // and 128-byte SQ8PVec2x embeddings from firebreak-edge to firebreak-core, plus optional
 // Core-enriched white-box semantic interpretation fields for forensic evidence drawers.
 type SecVecVerdictMeta struct {
+	RequestPolicy    *SecVecDecision       `json:"requestPolicy,omitempty"`
 	HTTP             *SecVecHTTP           `json:"httpObservation,omitempty"`
 	Source           string                `json:"source,omitempty"` // "edge_secvec" | "core_secvec"
 	CWE              string                `json:"cwe,omitempty"`

@@ -428,6 +428,14 @@ func (e *Engine) Apply(policy p.Policy) (p.Report, error) {
 	cur := e.snapshot.Load()
 	var previous *p.ExceptionPolicy
 	var prevLearning *sitemap.LearningPolicy
+	actions, actionErr := policy.SecVecActions.CloneChecked()
+	if actionErr != nil {
+		return p.Report{}, actionErr
+	}
+	if e.standalone {
+		actions = nil
+	}
+	policy.SecVecActions = actions
 	var prevSecVec *p.SecVecPolicy
 	var prevWhitelist *p.WhitelistPolicy
 	if cur != nil {
@@ -508,12 +516,18 @@ func (e *Engine) Apply(policy p.Policy) (p.Report, error) {
 		if policy.Generation == cur.policy.Generation {
 			excChanged := policy.Exceptions != nil && (previous == nil || policy.Exceptions.Revision > previous.Revision)
 			smChanged := policy.SiteMapLearning != nil && (prevLearning == nil || policy.SiteMapLearning.Revision > prevLearning.Revision)
+			// An upgraded Edge may already have this rules generation on disk,
+			// but be receiving its first supported request directive.
+			actionsChanged := actions != nil && (cur.policy.SecVecActions == nil || actions.Revision > cur.policy.SecVecActions.Revision)
 			svChanged := !reflect.DeepEqual(policy.SecVec, prevSecVec)
 			wlChanged := !reflect.DeepEqual(policy.Whitelist, prevWhitelist)
 			imgChanged := !reflect.DeepEqual(policy.CompiledImages, cur.policy.CompiledImages)
-			if hash != cur.hash && (excChanged || smChanged || svChanged || wlChanged || imgChanged) {
+			if hash != cur.hash && (excChanged || smChanged || svChanged || wlChanged || imgChanged || actionsChanged) {
 				// Independently updated exceptions, sitemap learning, SecVec, whitelist, or prebuilt .rehs images may accompany the same rules generation.
 				base := policy
+				if actionsChanged {
+					base.SecVecActions = cur.policy.SecVecActions
+				}
 				base.Exceptions = previous
 				base.SiteMapLearning = prevLearning
 				base.SecVec = prevSecVec
@@ -785,7 +799,16 @@ func (e *Engine) Report() p.Report {
 		blRev = snap.policy.Blacklist.Revision
 		counts = e.denyActivity.totals(snap.policy.Blacklist)
 	}
+	var support string
+	var applied int64
+	if !e.standalone {
+		support = p.SecVecActionCapability
+		if snap != nil && snap.policy.SecVecActions != nil {
+			applied = snap.policy.SecVecActions.Revision
+		}
+	}
 	return p.Report{
+		SecVecActionSupport: support, SecVecActionRevision: applied,
 		BlacklistSupport: p.BlacklistCapability, BlacklistRevision: blRev, BlacklistCounts: counts,
 		WhitelistRevision: wlRev,
 		WhitelistHits:     e.whitelistHits.Load(),
@@ -1571,7 +1594,7 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, observe bool) (ha
 		_, svShadowHit, _ := e.evaluateSecVecRequestStage2(
 			w, r, rc, sample, rawWire, inspectionBody, multipartView,
 			bodyTotalBytes, bodyTruncated, excluded, underPressure, observe,
-			redactMode, snap.policy.Evidence, snap.secvec, now,
+			redactMode, snap.policy.Evidence, snap.secvec, snap.policy.SecVecActions, now,
 		)
 		defer func() {
 			switch {
@@ -2036,7 +2059,7 @@ func (e *Engine) serve(w http.ResponseWriter, r *http.Request, observe bool) (ha
 		blocked, _, _ := e.evaluateSecVecRequestStage2(
 			w, r, rc, sample, rawWire, inspectionBody, multipartView,
 			bodyTotalBytes, bodyTruncated, excluded, underPressure, observe,
-			redactMode, snap.policy.Evidence, snap.secvec, now,
+			redactMode, snap.policy.Evidence, snap.secvec, snap.policy.SecVecActions, now,
 		)
 		if blocked {
 			e.writeGenericBlockResponse(w, r, http.StatusForbidden)
@@ -2137,4 +2160,30 @@ func (e *Engine) recordEvent(event p.Match, blocked, observe bool) {
 		}
 	}
 	e.dispatchSink(sink, event)
+}
+
+func (e *Engine) SiteRequestTier(host string) int {
+	if e == nil || e.standalone {
+		return 0
+	}
+	s := e.snapshot.Load()
+	if s == nil || s.secvec == nil || s.secvec.cfg.EffectiveMode() == p.SecVecModeShadowDiff {
+		return 0
+	}
+	v, _ := s.policy.SecVecActions.ForHost(host)
+	return v
+}
+
+// SiteSecVec reports detection and inline capability from one immutable snapshot.
+// Host and node shadow gates are evaluated by the caller.
+func (e *Engine) SiteSecVec(host string) (enabled, inline bool) {
+	if e == nil {
+		return false, false
+	}
+	s := e.snapshot.Load()
+	if s == nil || s.secvec == nil || s.secvec.cfg.EffectiveMode() == p.SecVecModeShadowDiff {
+		return false, false
+	}
+	threshold, _ := s.policy.SecVecActions.ForHost(host)
+	return true, e.localSecVecMode(s.secvec.cfg.EffectiveMode()) || (!e.standalone && threshold > 0)
 }
